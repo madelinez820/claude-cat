@@ -24,12 +24,14 @@ public struct Session: Equatable {
     public let remoteControlID: String?
     /// It belongs to the Claude app on another computer, so the one on this Mac can't open it.
     public let missingHere: Bool
+    /// Started by a script or another program ("claude -p"), so it has no window anywhere.
+    public let inBackground: Bool
 
     public init(id: String, pid: Int32, name: String, status: Status, appSessionID: String? = nil, asks: Bool = false, opened: Bool = false, onScreen: Bool = false, host: String? = nil, app: App = .claude,
-                remoteControlID: String? = nil, missingHere: Bool = false) {
+                remoteControlID: String? = nil, missingHere: Bool = false, inBackground: Bool = false) {
         self.id = id; self.pid = pid; self.name = name; self.status = status; self.appSessionID = appSessionID
         self.asks = asks; self.opened = opened; self.onScreen = onScreen; self.host = host; self.app = app
-        self.remoteControlID = remoteControlID; self.missingHere = missingHere
+        self.remoteControlID = remoteControlID; self.missingHere = missingHere; self.inBackground = inBackground
     }
 
     public var needsYou: Bool { status == .waiting || (status != .busy && asks) }
@@ -46,7 +48,7 @@ public struct Session: Equatable {
         if let link, !missingHere { return [.link(link)] }
         guard let host else { return [.process(pid)] }
         // One in the Claude app over there isn't in any terminal, so a window connected to that computer wouldn't show it.
-        let window: [Way] = appSessionID == nil ? [.sshWindow(host)] : []
+        let window: [Way] = appSessionID == nil && !inBackground ? [.sshWindow(host)] : []
         return window + [Self.link(remoteControlID)].compactMap { $0.map(Way.link) }
     }
     static func isAppID(_ id: String) -> Bool { id.range(of: "^local_[0-9a-f-]+$", options: .regularExpression) != nil }
@@ -142,7 +144,7 @@ struct StatusFiles {
         let bridgeID = d["bridgeSessionId"] as? String, windowless = d["entrypoint"] as? String == "sdk-cli"
         return .session(Session(id: id, pid: pid, name: name, status: status,
                                 appSessionID: d["hostSessionId"] as? String ?? (windowless ? bridgeID : nil), host: host,
-                                remoteControlID: bridgeID), startedAt: startedAt / 1000)
+                                remoteControlID: bridgeID, inBackground: windowless && bridgeID == nil), startedAt: startedAt / 1000)
     }
 }
 

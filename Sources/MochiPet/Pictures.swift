@@ -11,7 +11,7 @@ func savePictures(to folder: URL) {
     let google = Session(id: "g", pid: 0, name: "Tidy up the landing page", status: .waiting, app: .antigravity)
     let cases: [(String, PetState)] = [
         ("ssh", PetState(mood: .needsYou(away, more: 2))), ("ssh-list", PetState(mood: .working, rows: [.init(session: away, kind: .waiting), .init(session: away, kind: .working)] + rows, hovering: true, unreachable: ["buildbox"])),
-        ("ssh-note", PetState(mood: .working, rows: [.init(session: away, kind: .working)] + rows, hovering: true, note: .init(session: "r", text: "Open this one on devbox"))),
+        ("ssh-note", PetState(mood: .working, rows: [.init(session: away, kind: .working)] + rows, hovering: true, note: .init(session: "r", text: "Runs in the background on devbox"))),
         ("antigravity", PetState(mood: .needsYou(google, more: 2))), ("antigravity-done", PetState(mood: .done(google))), ("antigravity-list", PetState(mood: .working, rows: [.init(session: google, kind: .waiting), .init(session: google, kind: .done), .init(session: google, kind: .working)] + rows, hovering: true, unreachable: ["buildbox", AntigravityLogo.mark])),
         ("needs", PetState(mood: .needsYou(s("Weekend trip"), more: 2))), ("long", PetState(mood: .needsYou(long, more: 0))),
         ("done", PetState(mood: .done(s("Paint colors")))), ("working", PetState(mood: .working, rows: rows + [rows[2]])), ("still", PetState(mood: .stillWaiting)), ("sleeping", PetState()),

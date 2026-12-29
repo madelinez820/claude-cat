@@ -215,7 +215,8 @@ final class SSHTests: XCTestCase {
         let lines = look("1 - " + json("app", "idle", pid: 1, more: inApp + #"aa""# + bridge), "2 - " + json("their app", "idle", pid: 2, more: inApp + #"bb""#),
                          "3 - " + json("their app, shared", "idle", pid: 3, more: inApp + #"cc""# + bridge), "4 - " + json("terminal", "idle", pid: 4),
                          "5 - " + json("terminal, shared", "idle", pid: 5, more: bridge + #","entrypoint":"cli""#),
-                         "6 - " + json("no window", "idle", pid: 6, more: bridge + #","entrypoint":"sdk-cli""#))
+                         "6 - " + json("no window", "idle", pid: 6, more: bridge + #","entrypoint":"sdk-cli""#),
+                         "7 - " + json("background", "busy", pid: 7, more: #","entrypoint":"sdk-cli""#))
         guard case .sessions(let found)? = feed.add(lines, now: t) else { return XCTFail() }
         // This Mac's Claude app has a record of the first one only.
         let records = folder.appendingPathComponent("app/account/org")
@@ -223,7 +224,8 @@ final class SSHTests: XCTestCase {
         try Data("{}".utf8).write(to: records.appendingPathComponent("local_aa.json"))
         let reader = SessionReader(folder: folder.appendingPathComponent("nope"), appFolder: folder.appendingPathComponent("app"))
         XCTAssertEqual(reader.read(others: found)?.map(\.ways),
-                       [[.link(app)], [], [.link(remote)], [.sshWindow("pc")], [.sshWindow("pc"), .link(remote)], [.link(remote)]])
+                       [[.link(app)], [], [.link(remote)], [.sshWindow("pc")], [.sshWindow("pc"), .link(remote)], [.link(remote)], []])
+        XCTAssertEqual(found.map(\.inBackground), [false, false, false, false, false, false, true])
         XCTAssertEqual(Session(id: "l", pid: 9, name: "L", status: .idle, remoteControlID: "session_01Ab").ways, [.process(9)], "on this Mac")
         XCTAssertEqual(Session(id: "l", pid: 9, name: "L", status: .idle, appSessionID: "local_dd").ways.count, 1)
     }

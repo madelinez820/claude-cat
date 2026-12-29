@@ -54,7 +54,7 @@ Their sessions join the list with a terminal icon and the computer's name in fro
 - Each computer has to let you in without asking anything, so use an SSH key, and connect once in a terminal first to accept the computer's own key. Nothing needs installing on it.
 - If the cat can't check a computer, the list says so. Right-click the cat to see why.
 - Clicking a session opens it if the Claude app on this Mac has it. For one in a terminal, it brings forward the terminal app connected to that computer, as long as you connected with the same name you gave the cat. Failing that, it opens the session through Remote Control, if that is on.
-- If there is no way to reach it from this Mac, the cat says "Open this one on devbox".
+- If there is no way to reach it from this Mac, the cat says "Open this one on devbox". A session that a script started with `claude -p` has no window anywhere, so it says "Runs in the background on devbox".
 
 ## Antigravity
 

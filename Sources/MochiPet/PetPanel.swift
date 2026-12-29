@@ -102,7 +102,7 @@ final class PetController: NSObject, NSApplicationDelegate {
         }
         guard go(to: session) || session.host == nil else {
             // Nothing opened, so it still counts as news. Say where it is instead.
-            state.note = .init(session: session.id, text: "Open this one on " + SSHHosts.shortName(session.host ?? ""))
+            state.note = .init(session: session.id, text: (session.inBackground ? "Runs in the background on " : "Open this one on ") + SSHHosts.shortName(session.host ?? ""))
             noteUntil = Date().addingTimeInterval(4)
             place()
             return
@@ -120,16 +120,20 @@ final class PetController: NSObject, NSApplicationDelegate {
             switch way {
             case .link(let url): return NSWorkspace.shared.open(url)
             case .process(let pid): return Self.bringForward(ownerOf: pid)
-            case .sshWindow(let host): return SSHHosts.connections(to: host, in: Self.processList()).contains { Self.bringForward(ownerOf: $0) }
+            // The Claude app keeps connections of its own to a host. Bringing it forward would only show whichever thread was open.
+            case .sshWindow(let host): return SSHHosts.connections(to: host, in: Self.processList()).contains { Self.bringForward(ownerOf: $0, unless: claudeID) }
             }
         }
     }
 
     /// A terminal session has no link, so find the terminal app it is running in.
-    private static func bringForward(ownerOf pid: Int32) -> Bool {
+    private static func bringForward(ownerOf pid: Int32, unless skipped: String? = nil) -> Bool {
         var pid = pid
         for _ in 0..<12 where pid > 1 {
-            if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular { app.activate(); return true }
+            if let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular {
+                guard skipped == nil || app.bundleIdentifier != skipped else { return false }
+                app.activate(); return true
+            }
             var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
             var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
             guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return false }
