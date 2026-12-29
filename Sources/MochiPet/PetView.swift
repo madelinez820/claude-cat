@@ -10,12 +10,17 @@ struct PetState: Equatable {
     /// SSH hosts, or Antigravity, whose sessions can't be shown right now.
     var unreachable: [String] = []
 
+    /// Shown for a moment in place of a session that was clicked but can't be opened from here.
+    var note: Note?
+
+    struct Note: Equatable { let session: String, text: String }
     struct Row: Equatable { let session: Session; let kind: Kind }
     enum Kind { case waiting, done, working }
 
     /// Title and detail beside Mochi, when there is news.
     var message: (title: String, detail: String)? {
         switch mood {
+        case .needsYou(let s, _) where s.id == note?.session, .done(let s) where s.id == note?.session: return (s.name, note?.text ?? "")
         case .needsYou(let s, let more): return (s.name, "Needs you" + Self.place(s) + (more > 0 ? ", and \(more) more" : ""))
         case .done(let s): return (s.name, "Done" + Self.place(s))
         case .confused: return ("Can't read Claude sessions", "Check the Claude app")
@@ -32,7 +37,7 @@ struct PetState: Equatable {
     var showsPanel: Bool { hovering || message != nil }
 
     static func == (a: PetState, b: PetState) -> Bool {
-        a.mood == b.mood && a.rows == b.rows && a.hovering == b.hovering && a.docked == b.docked && a.unreachable == b.unreachable
+        a.mood == b.mood && a.rows == b.rows && a.hovering == b.hovering && a.docked == b.docked && a.unreachable == b.unreachable && a.note == b.note
     }
 }
 
@@ -344,6 +349,10 @@ final class PetView: NSView {
             if hotRow == i {
                 NSColor(white: 1, alpha: 0.10).setFill()
                 NSBezierPath(roundedRect: r.insetBy(dx: -10, dy: 1), xRadius: 9, yRadius: 9).fill()
+            }
+            if let note = state.note, note.session == row.session.id {
+                put(note.text, r, Self.font(13, .medium), .white, terminal: true)
+                continue
             }
             // Only a session that needs you gets colour; everything else stays quiet.
             let (word, color, name): (String, NSColor, NSColor) = switch row.kind {

@@ -20,17 +20,34 @@ public struct Session: Equatable {
     /// The SSH host it runs on, as the user typed it, or nil on this Mac. pid belongs to that computer.
     public let host: String?
     public let app: App
+    /// Set when a session can also be reached through Remote Control.
+    public let remoteControlID: String?
+    /// It belongs to the Claude app on another computer, so the one on this Mac can't open it.
+    public let missingHere: Bool
 
-    public init(id: String, pid: Int32, name: String, status: Status, appSessionID: String? = nil, asks: Bool = false, opened: Bool = false, onScreen: Bool = false, host: String? = nil, app: App = .claude) {
+    public init(id: String, pid: Int32, name: String, status: Status, appSessionID: String? = nil, asks: Bool = false, opened: Bool = false, onScreen: Bool = false, host: String? = nil, app: App = .claude,
+                remoteControlID: String? = nil, missingHere: Bool = false) {
         self.id = id; self.pid = pid; self.name = name; self.status = status; self.appSessionID = appSessionID
         self.asks = asks; self.opened = opened; self.onScreen = onScreen; self.host = host; self.app = app
+        self.remoteControlID = remoteControlID; self.missingHere = missingHere
     }
 
     public var needsYou: Bool { status == .waiting || (status != .busy && asks) }
 
-    public var link: URL? {
-        guard let appSessionID, Self.isAppID(appSessionID) || Self.isRemoteControlID(appSessionID) else { return nil }
-        return URL(string: "claude://claude.ai/epitaxy/\(appSessionID)")
+    public var link: URL? { Self.link(appSessionID) }
+    private static func link(_ id: String?) -> URL? {
+        guard let id, isAppID(id) || isRemoteControlID(id) else { return nil }
+        return URL(string: "claude://claude.ai/epitaxy/\(id)")
+    }
+
+    public enum Way: Equatable { case link(URL), process(Int32), sshWindow(String) }
+    /// How to get to a Claude session from this Mac, best first. On an SSH host there may be no way at all.
+    public var ways: [Way] {
+        if let link, !missingHere { return [.link(link)] }
+        guard let host else { return [.process(pid)] }
+        // One in the Claude app over there isn't in any terminal, so a window connected to that computer wouldn't show it.
+        let window: [Way] = appSessionID == nil ? [.sshWindow(host)] : []
+        return window + [Self.link(remoteControlID)].compactMap { $0.map(Way.link) }
     }
     static func isAppID(_ id: String) -> Bool { id.range(of: "^local_[0-9a-f-]+$", options: .regularExpression) != nil }
     static func isRemoteControlID(_ id: String) -> Bool { id.range(of: "^session_[0-9A-Za-z_]+$", options: .regularExpression) != nil }
@@ -122,9 +139,10 @@ struct StatusFiles {
         let folderName = (d["cwd"] as? String).map { ($0 as NSString).lastPathComponent }
         let name = [d["name"] as? String, folderName].compactMap { $0 }.first { !$0.isEmpty } ?? "Claude session"
         // Sessions started through Remote Control run in no window at all. One in a terminal can have a bridge ID too, but its terminal is the place to go.
-        let remoteControlID = d["entrypoint"] as? String == "sdk-cli" ? d["bridgeSessionId"] as? String : nil
+        let bridgeID = d["bridgeSessionId"] as? String, windowless = d["entrypoint"] as? String == "sdk-cli"
         return .session(Session(id: id, pid: pid, name: name, status: status,
-                                appSessionID: d["hostSessionId"] as? String ?? remoteControlID, host: host), startedAt: startedAt / 1000)
+                                appSessionID: d["hostSessionId"] as? String ?? (windowless ? bridgeID : nil), host: host,
+                                remoteControlID: bridgeID), startedAt: startedAt / 1000)
     }
 }
 
@@ -161,9 +179,14 @@ public final class SessionReader {
         let records = sessions.map { $0.appSessionID.flatMap(appRecords.record) }
         let latest = records.compactMap { $0?.focused }.max() ?? 0
         return zip(sessions, records).map { s, r in
-            guard let r else { return s }
+            guard let r else {
+                guard s.host != nil, let id = s.appSessionID, Session.isAppID(id) else { return s }
+                return Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: id, host: s.host, app: s.app,
+                               remoteControlID: s.remoteControlID, missingHere: true)
+            }
             return Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: s.appSessionID,
-                           asks: r.asks, opened: r.focused > r.turnEnded, onScreen: r.focused > 0 && r.focused == latest, host: s.host, app: s.app)
+                           asks: r.asks, opened: r.focused > r.turnEnded, onScreen: r.focused > 0 && r.focused == latest, host: s.host, app: s.app,
+                           remoteControlID: s.remoteControlID)
         }
     }
 

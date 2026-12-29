@@ -23,6 +23,7 @@ final class PetController: NSObject, NSApplicationDelegate {
     private var catCenter = NSPoint.zero
     private var dragOffset: NSPoint?
     private var mutedUntil: Date?
+    private var noteUntil = Date.distantPast
     private var director = Director()
     private var moveTimer: Timer?
     private var petUntil = Date.distantPast
@@ -86,6 +87,7 @@ final class PetController: NSObject, NSApplicationDelegate {
         next.rows = mood == .confused ? [] : tracker.waiting.map { .init(session: $0, kind: .waiting) }
             + tracker.finished.map { .init(session: $0, kind: .done) } + tracker.working.map { .init(session: $0, kind: .working) }
         next.unreachable = hosts.trouble().map { SSHHosts.shortName($0.host) } + (antigravity?.trouble == true ? [AntigravityLogo.mark] : [])
+        if noteUntil <= Date() { next.note = nil }
         guard next != state else { return }
         state = next
         place(animated: true)
@@ -98,18 +100,32 @@ final class PetController: NSObject, NSApplicationDelegate {
             }
             return
         }
+        guard go(to: session) || session.host == nil else {
+            // Nothing opened, so it still counts as news. Say where it is instead.
+            state.note = .init(session: session.id, text: "Open this one on " + SSHHosts.shortName(session.host ?? ""))
+            noteUntil = Date().addingTimeInterval(4)
+            place()
+            return
+        }
         tracker.seen(session.id)
-        // Antigravity has no link to one conversation, so this is as close as it gets.
-        if session.app == .antigravity { NSRunningApplication.runningApplications(withBundleIdentifier: AntigravityReader.appID).first?.activate() }
-        else if let link = session.link { NSWorkspace.shared.open(link) }
-        else if let host = session.host { _ = SSHHosts.connections(to: host, in: Self.processList()).first(where: Self.bringForward) }
-        else { Self.bringForward(ownerOf: session.pid) }
         state.hovering = false
         refresh(); place()
     }
 
+    /// Whether anything came forward.
+    private func go(to session: Session) -> Bool {
+        // Antigravity has no link to one conversation, so this is as close as it gets.
+        if session.app == .antigravity { return NSRunningApplication.runningApplications(withBundleIdentifier: AntigravityReader.appID).first?.activate() ?? false }
+        return session.ways.contains { way in
+            switch way {
+            case .link(let url): return NSWorkspace.shared.open(url)
+            case .process(let pid): return Self.bringForward(ownerOf: pid)
+            case .sshWindow(let host): return SSHHosts.connections(to: host, in: Self.processList()).contains { Self.bringForward(ownerOf: $0) }
+            }
+        }
+    }
+
     /// A terminal session has no link, so find the terminal app it is running in.
-    @discardableResult
     private static func bringForward(ownerOf pid: Int32) -> Bool {
         var pid = pid
         for _ in 0..<12 where pid > 1 {
