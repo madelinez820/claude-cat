@@ -230,27 +230,41 @@ final class SSHTests: XCTestCase {
         XCTAssertEqual(Session(id: "l", pid: 9, name: "L", status: .idle, appSessionID: "local_dd").ways.count, 1)
     }
     /// A thread that runs "claude -p" passes on its entrypoint, but not its ID.
-    func testAHelperOpensTheSessionThatStartedIt() throws {
-        let inApp = #","entrypoint":"claude-desktop""#, link = URL(string: "claude://claude.ai/epitaxy/local_aa")!
-        var feed = RemoteFeed(host: "pc")
-        let lines = look("1 - " + json("thread", "busy", pid: 1, more: inApp + #","hostSessionId":"local_aa""#), "2 - " + json("tmp", "busy", pid: 2, more: inApp),
-                         "3 - " + json("tmp of tmp", "busy", pid: 3, more: inApp), "4 - " + json("other", "busy", pid: 4), "claude-cat parents 2:1 3:2 4:99")
-        guard case .sessions(let found)? = feed.add(lines, now: t) else { return XCTFail() }
-        XCTAssertEqual(found.map(\.startedBy), [nil, "thread", "tmp", nil])
+    func testASessionSpeaksForItsHelpers() throws {
+        func read(_ thread: String, _ tmp: String, _ below: String, parents: String = "claude-cat parents 2:1 3:2 4:99") -> [Session]? {
+            var feed = RemoteFeed(host: "pc")
+            let lines = look("1 - " + json("thread", thread, pid: 1, more: #","hostSessionId":"local_aa""#), "2 - " + json("tmp", tmp, pid: 2),
+                             "3 - " + json("tmp of tmp", below, pid: 3), "4 - " + json("other", "busy", pid: 4), parents)
+            guard case .sessions(let found)? = feed.add(lines, now: t) else { return nil }
+            return SessionReader(folder: folder.appendingPathComponent("nope"), appFolder: folder.appendingPathComponent("app")).read(others: found)
+        }
+        XCTAssertEqual(read("idle", "idle", "busy")?.map(\.id), ["thread", "other"]); XCTAssertEqual(read("idle", "idle", "busy")?.map(\.status), [.busy, .busy])
+        XCTAssertEqual(read("idle", "idle", "idle")?.first?.status, .idle)
+        XCTAssertEqual(read("busy", "waiting", "busy")?.first?.status, .waiting)
+        XCTAssertEqual(read("waiting", "busy", "busy")?.first?.status, .waiting)
+        XCTAssertEqual(read("idle", "busy", "busy", parents: "claude-cat parents 3:2")?.map(\.id), ["thread", "tmp", "other"], "nobody else to speak for it")
+
+        XCTAssertEqual(read("idle", "busy", "busy", parents: "claude-cat parents 1:3 2:1 3:2")?.count, 4, "in circles")
+        XCTAssertEqual(read("idle", "busy", "busy", parents: "claude-cat parents 1:1")?.count, 4, "its own parent")
+
+        // The thread's last reply ended with a question.
         let records = folder.appendingPathComponent("app/account/org")
         try FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
-        try Data("{}".utf8).write(to: records.appendingPathComponent("local_aa.json"))
-        let all = SessionReader(folder: folder.appendingPathComponent("nope"), appFolder: folder.appendingPathComponent("app")).read(others: found)
-        XCTAssertEqual(all?.map(\.ways), [[.link(link)], [.link(link)], [.link(link)], [.sshWindow("pc")]]); XCTAssertEqual(all?.map(\.id), found.map(\.id))
-        guard case .sessions(let later)? = feed.add(look("2 - " + json("tmp", "busy", pid: 2)), now: t) else { return XCTFail() }
-        XCTAssertNil(later.first?.startedBy, "a number may be used again")
+        try Data(#"{"turnWrapUp":{"asksUser":true}}"#.utf8).write(to: records.appendingPathComponent("local_aa.json"))
+        XCTAssertEqual(read("idle", "busy", "busy")?.first?.needsYou, true)
     }
-    func testAHelperOnThisMacDoesToo() throws {
-        try Data(json("thread", "busy", pid: 1, more: #","hostSessionId":"local_aa""#).utf8).write(to: folder.appendingPathComponent("1.json"))
+    func testParentsAreForgottenBetweenLooks() {
+        var feed = RemoteFeed(host: "pc")
+        guard case .sessions(let s)? = feed.add(look("1 - " + json("a", "busy", pid: 1), "2 - " + json("b", "busy", pid: 2), "claude-cat parents 2:1"), now: t),
+              case .sessions(let later)? = feed.add(look("1 - " + json("a", "busy", pid: 1), "2 - " + json("b", "busy", pid: 2)), now: t) else { return XCTFail() }
+        XCTAssertEqual(s.map(\.startedBy), [nil, "a"]); XCTAssertEqual(later.map(\.startedBy), [nil, nil], "a number may be used again")
+    }
+    func testASessionOnThisMacDoesToo() throws {
+        try Data(json("thread", "idle", pid: 1).utf8).write(to: folder.appendingPathComponent("1.json"))
         try Data(json("tmp", "busy", pid: 5).utf8).write(to: folder.appendingPathComponent("5.json"))
         let up: [Int32: Int32] = [5: 4, 4: 3, 3: 1]
-        let s = SessionReader(folder: folder, processParent: { up[$0] }) { _ in 999 }.read()?.sorted { $0.pid < $1.pid }
-        XCTAssertEqual(s?.map(\.link?.lastPathComponent), ["local_aa", "local_aa"])
+        let s = SessionReader(folder: folder, processParent: { up[$0] }) { _ in 999 }.read()
+        XCTAssertEqual(s?.map(\.id), ["thread"]); XCTAssertEqual(s?.map(\.status), [.busy])
     }
     func testReaderAddsRemoteSessionsOnce() throws {
         let away = Session(id: "r", pid: 7, name: "R", status: .busy, host: "devbox")

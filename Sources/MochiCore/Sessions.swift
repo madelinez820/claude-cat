@@ -8,7 +8,7 @@ public struct Session: Equatable {
     public let id: String
     public let pid: Int32
     public let name: String
-    public let status: Status
+    public internal(set) var status: Status
     /// What a claude:// link needs: "local_…" for sessions in the Claude desktop app, "session_…" for ones started through Remote Control.
     public let appSessionID: String?
     /// The last turn ended with a question for the user, though Claude Code itself reports the session as idle.
@@ -52,13 +52,6 @@ public struct Session: Equatable {
         // One in the Claude app over there isn't in any terminal, so a window connected to that computer wouldn't show it.
         let window: [Way] = appSessionID == nil && !inBackground ? [.sshWindow(host)] : []
         return window + [Self.link(remoteControlID)].compactMap { $0.map(Way.link) }
-    }
-    /// A helper has no window of its own, so it opens the session that started it.
-    func opening(_ parent: Session) -> Session {
-        var s = Session(id: id, pid: parent.pid, name: name, status: status, appSessionID: parent.appSessionID, asks: asks, opened: opened, onScreen: onScreen, host: parent.host, app: app,
-                        remoteControlID: parent.remoteControlID, missingHere: parent.missingHere, inBackground: parent.inBackground)
-        s.startedBy = startedBy
-        return s
     }
     static func isAppID(_ id: String) -> Bool { id.range(of: "^local_[0-9a-f-]+$", options: .regularExpression) != nil }
     static func isRemoteControlID(_ id: String) -> Bool { id.range(of: "^session_[0-9A-Za-z_]+$", options: .regularExpression) != nil }
@@ -188,14 +181,32 @@ public final class SessionReader {
         }
         guard let local = statusFiles.read(files, now: now) else { return nil }
         var known = Set(local.map(\.id)) // one computer can be listed under two names
-        return Self.openHelpersThroughTheirStarter(addAppRecords(to: local + (others ?? []).filter { known.insert($0.id).inserted }))
+        return Self.foldHelpers(addAppRecords(to: local + (others ?? []).filter { known.insert($0.id).inserted }))
     }
 
-    private static func openHelpersThroughTheirStarter(_ sessions: [Session]) -> [Session] {
+    /// A session speaks for the helpers it started, which aren't listed. They have no window, and a script can start dozens.
+    private static func foldHelpers(_ sessions: [Session]) -> [Session] {
         let byID = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return sessions.map { s in
-            guard let top = sequence(first: s, next: { $0.startedBy.flatMap { byID[$0] } }).prefix(20).suffix(1).first, top.id != s.id else { return s }
-            return s.opening(top)
+        /// nil if nothing listed started it, or if that goes in circles, as when a script resumes the session it runs in.
+        func top(_ s: Session) -> Session? {
+            var above: [Session] = []
+            while let next = (above.last ?? s).startedBy.flatMap({ byID[$0] }) {
+                if next.id == s.id || above.contains(where: { $0.id == next.id }) { return nil }
+                above.append(next)
+            }
+            return above.last
+        }
+        var waiting: Set<String> = [], working: Set<String> = [], helpers: Set<String> = []
+        for s in sessions {
+            guard let top = top(s) else { continue }
+            helpers.insert(s.id)
+            if s.status == .waiting { waiting.insert(top.id) } else if s.status == .busy { working.insert(top.id) }
+        }
+        return sessions.filter { !helpers.contains($0.id) }.map { s in
+            var s = s
+            // Its own question to the user comes before the work still going on.
+            if waiting.contains(s.id) { s.status = .waiting } else if working.contains(s.id), !s.needsYou { s.status = .busy }
+            return s
         }
     }
 
@@ -204,14 +215,18 @@ public final class SessionReader {
         let records = sessions.map { $0.appSessionID.flatMap(appRecords.record) }
         let latest = records.compactMap { $0?.focused }.max() ?? 0
         return zip(sessions, records).map { s, r in
-            guard let r else {
+            var full: Session
+            if let r {
+                full = Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: s.appSessionID,
+                               asks: r.asks, opened: r.focused > r.turnEnded, onScreen: r.focused > 0 && r.focused == latest, host: s.host, app: s.app,
+                               remoteControlID: s.remoteControlID)
+            } else {
                 guard s.host != nil, let id = s.appSessionID, Session.isAppID(id) else { return s }
-                return Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: id, host: s.host, app: s.app,
+                full = Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: id, host: s.host, app: s.app,
                                remoteControlID: s.remoteControlID, missingHere: true)
             }
-            return Session(id: s.id, pid: s.pid, name: s.name, status: s.status, appSessionID: s.appSessionID,
-                           asks: r.asks, opened: r.focused > r.turnEnded, onScreen: r.focused > 0 && r.focused == latest, host: s.host, app: s.app,
-                           remoteControlID: s.remoteControlID)
+            full.startedBy = s.startedBy
+            return full
         }
     }
 
